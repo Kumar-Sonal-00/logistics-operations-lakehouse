@@ -1,0 +1,62 @@
+﻿from src.ingestion.watermark_ingest import filter_by_watermark
+from src.transformations.bronze_to_silver import (
+    deduplicate_tracking_events,
+    split_valid_and_quarantined,
+)
+
+
+def test_watermark_and_quarantine_and_dedup(spark):
+    raw_rows = [
+        ("TRK-1", 1, "SHP-100", "C201", "IN_TRANSIT", 15.0, "2026-11-01T10:00:00Z", "2026-11-01T10:01:00Z"),
+        ("TRK-1", 2, "SHP-100", "C201", "DELIVERED", 15.0, "2026-11-01T12:00:00Z", "2026-11-01T12:02:00Z"),
+        ("TRK-2", 1, "SHP-101", "C202", "IN_TRANSIT", -2.5, "2026-11-01T13:00:00Z", "2026-11-01T13:01:00Z"),
+        ("TRK-3", 1, None, "C201", "HUB_SCAN", 8.0, "2026-11-01T14:00:00Z", "2026-11-01T14:01:00Z"),
+        ("TRK-4", 1, "SHP-102", "C203", "BAD_STATUS", 5.0, "2026-11-01T15:00:00Z", "2026-11-01T15:01:00Z"),
+    ]
+    cols = [
+        "event_id",
+        "event_version",
+        "shipment_id",
+        "carrier_id",
+        "status",
+        "weight_kg",
+        "event_ts",
+        "_ingested_at",
+    ]
+    df = spark.createDataFrame(raw_rows, cols)
+
+    watermarked = filter_by_watermark(df, "event_ts", "2026-11-01T09:00:00Z")
+    valid_df, quarantined_df = split_valid_and_quarantined(watermarked)
+    dedup_df = deduplicate_tracking_events(valid_df)
+
+    reasons = {r["event_id"]: r["quarantine_reason"] for r in quarantined_df.collect()}
+    assert reasons == {
+        "TRK-2": "INVALID_WEIGHT",
+        "TRK-3": "MISSING_SHIPMENT_ID",
+        "TRK-4": "INVALID_STATUS",
+    }
+
+    trk1_rows = dedup_df.filter("event_id = 'TRK-1'").collect()
+    assert len(trk1_rows) == 1
+    assert trk1_rows[0]["event_version"] == 2
+    assert trk1_rows[0]["status"] == "DELIVERED"
+
+
+def test_watermark_filters_older_events(spark):
+    rows = [
+        ("TRK-OLD", 1, "SHP-100", "C201", "IN_TRANSIT", 10.0, "2026-11-01T08:00:00Z", "2026-11-01T08:05:00Z"),
+        ("TRK-NEW", 1, "SHP-100", "C201", "DELIVERED", 10.0, "2026-11-01T11:00:00Z", "2026-11-01T11:05:00Z"),
+    ]
+    cols = [
+        "event_id",
+        "event_version",
+        "shipment_id",
+        "carrier_id",
+        "status",
+        "weight_kg",
+        "event_ts",
+        "_ingested_at",
+    ]
+    df = spark.createDataFrame(rows, cols)
+    filtered = filter_by_watermark(df, "event_ts", "2026-11-01T10:00:00Z").collect()
+    assert [r["event_id"] for r in filtered] == ["TRK-NEW"]

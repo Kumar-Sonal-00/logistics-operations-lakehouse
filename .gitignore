@@ -1,0 +1,23 @@
+﻿# Python / Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+*.log
+
+# Spark / Delta Lake local warehouse & derby logs
+spark-warehouse/
+derby.log
+metastore_db/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

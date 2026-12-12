@@ -1,0 +1,9 @@
+﻿jobs:
+  - name: logistics-operations-lakehouse-etl
+    tasks:
+      - task_key: watermark_and_bronze_ingest
+        module: src.ingestion.watermark_ingest
+      - task_key: bronze_to_silver_dq_and_dedup
+        module: src.transformations.bronze_to_silver
+      - task_key: silver_to_gold_scd2_and_facts
+        module: src.transformations.silver_to_gold

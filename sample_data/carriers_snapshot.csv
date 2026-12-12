@@ -1,0 +1,5 @@
+﻿carrier_id,carrier_name,sla_tier,base_rate_per_kg,country_code,updated_at
+C201,SwiftHaul Logistics,TIER_1,2.50,IN,2026-11-01T08:00:00Z
+C202,MetroFreight Express,TIER_2,3.10,IN,2026-11-01T08:00:00Z
+C203,ContinentalCargo,TIER_1,4.20,US,2026-11-01T08:00:00Z
+C204,ApexRegional Van,TIER_3,1.95,GB,2026-11-01T08:00:00Z
