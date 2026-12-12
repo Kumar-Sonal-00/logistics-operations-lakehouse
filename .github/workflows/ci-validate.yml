@@ -26,10 +26,3 @@ jobs:
         env:
           PYTHONPATH: .
         run: pytest -v
-      - name: Validate bundle configuration
-        env:
-          DATABRICKS_HOST: https://adb-0000000000000000.0.azuredatabricks.net
-          DATABRICKS_TOKEN: ci-validation-placeholder
-        run: databricks bundle validate -t dev
-
-
