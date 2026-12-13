@@ -118,3 +118,15 @@ For deeper design notes, see `docs/architecture.md`.
 - **SCD Type 2 carrier dimension (`src/transformations/silver_to_gold.py`):** Hashes tracked attributes (`carrier_name`, `sla_tier`, `base_rate_per_kg`, `country_code`) with SHA-256 (`attr_hash`) and builds both closing rows (`is_current = False`, `effective_to = run_ts`) and new active rows (`is_current = True`, `effective_to = None`) for Delta `MERGE`.
 - **Shipment fact metrics (`src/transformations/silver_to_gold.py`):** Joins shipments with current `dim_carrier` rows to compute `transit_hours`, `is_on_time` (`transit_hours <= promised_hours`), and `estimated_shipping_cost` (`ROUND(weight_kg * base_rate_per_kg, 2)`).
   '@ | Set-Content -Path "docs\architecture.md" -Encoding UTF8
+
+## Execution & Gold Output
+
+![Local Test Suite Run](docs/images/workflow_run.png)
+
+![Gold Carrier & Shipments Output](docs/images/gold_tables.png)
+
+## Execution & Gold Output
+
+![Local Test Suite Run](docs/images/workflow_run.png)
+
+![Gold Carrier & Shipments Output](docs/images/gold_tables.png)
