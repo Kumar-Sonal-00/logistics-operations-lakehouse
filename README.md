@@ -1,7 +1,6 @@
 # Logistics Operations Lakehouse
 
-[![CI - Unit Tests & Validation](https://github.com/Kumar-Sonal-00/logistics-operations-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Kumar-Sonal-00/logistics-operations-lakehouse/actions/workflows/ci.yml)
-
+[![CI - Unit Tests & Validation](https://github.com/Kumar-Sonal-00/logistics-operations-lakehouse/actions/workflows/ci-validate.yml/badge.svg)](https://github.com/Kumar-Sonal-00/logistics-operations-lakehouse/actions/workflows/ci-validate.yml)
 Lakehouse portfolio project demonstrating watermark-based incremental filtering, Medallion ETL, quarantine routing with reason codes, deterministic event deduplication, SHA-256 hash-based SCD Type 2 carrier tracking, and shipment SLA/cost fact enrichment.
 
 ## About the Project
