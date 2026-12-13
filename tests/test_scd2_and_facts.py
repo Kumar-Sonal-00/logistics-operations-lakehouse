@@ -1,23 +1,33 @@
-﻿from pyspark.sql.types import (
+﻿from decimal import Decimal
+from delta.tables import DeltaTable
+from pyspark.sql.types import (
     BooleanType,
-    DoubleType,
+    DecimalType,
     StringType,
     StructField,
     StructType,
 )
+from src.ingestion.watermark_ingest import (
+    compute_next_watermark,
+    filter_by_watermark,
+    load_watermark,
+    save_watermark,
+)
 from src.transformations.silver_to_gold import (
-    build_carrier_scd2_updates,
+    apply_carrier_scd2,
     build_fact_shipments,
 )
 
 
-def test_carrier_scd2_and_fact_shipments(spark):
-    existing_schema = StructType(
+def test_carrier_scd2_delta_merge_and_fact_shipments(spark, tmp_path):
+    delta_path = str(tmp_path / "dim_carrier")
+
+    initial_schema = StructType(
         [
             StructField("carrier_id", StringType(), True),
             StructField("carrier_name", StringType(), True),
             StructField("sla_tier", StringType(), True),
-            StructField("base_rate_per_kg", DoubleType(), True),
+            StructField("base_rate_per_kg", DecimalType(18, 4), True),
             StructField("country_code", StringType(), True),
             StructField("attr_hash", StringType(), True),
             StructField("effective_from", StringType(), True),
@@ -25,38 +35,31 @@ def test_carrier_scd2_and_fact_shipments(spark):
             StructField("is_current", BooleanType(), True),
         ]
     )
-    existing_rows = [
-        ("C201", "SwiftHaul", "TIER_2", 2.0, "IN", "h1", "2026-11-01T00:00:00Z", None, True),
+    initial_rows = [
+        ("C201", "SwiftHaul", "TIER_2", Decimal("2.0000"), "IN", "h1", "2026-11-01T00:00:00Z", None, True),
     ]
-    existing_dim = spark.createDataFrame(existing_rows, schema=existing_schema)
+    spark.createDataFrame(initial_rows, schema=initial_schema).write.format("delta").mode("overwrite").save(delta_path)
 
     incoming_rows = [
-        ("C201", "SwiftHaul", "TIER_1", 2.5, "IN"),
-        ("C202", "MetroFreight", "TIER_2", 3.0, "IN"),
+        ("C201", "SwiftHaul", "TIER_1", Decimal("2.5000"), "IN"),
+        ("C202", "MetroFreight", "TIER_2", Decimal("3.0000"), "IN"),
     ]
     incoming_cols = ["carrier_id", "carrier_name", "sla_tier", "base_rate_per_kg", "country_code"]
     incoming_snap = spark.createDataFrame(incoming_rows, incoming_cols)
 
-    updates = build_carrier_scd2_updates(existing_dim, incoming_snap, "2026-11-05T00:00:00Z")
-    closed = updates.filter("is_current = false").collect()
-    active_new = updates.filter("is_current = true").collect()
+    delta_table = DeltaTable.forPath(spark, delta_path)
+    apply_carrier_scd2(delta_table, incoming_snap, "2026-11-05T00:00:00Z")
 
-    assert len(closed) == 1
-    assert closed[0]["carrier_id"] == "C201"
-    assert closed[0]["effective_to"] == "2026-11-05T00:00:00Z"
-
-    assert len(active_new) == 2
-    active_map = {r["carrier_id"]: r for r in active_new}
-    assert active_map["C201"]["sla_tier"] == "TIER_1"
-    assert active_map["C202"]["carrier_name"] == "MetroFreight"
-
-    current_dim = existing_dim.filter("is_current = false").unionByName(
-        updates.filter("is_current = true").drop("merge_key")
-    )
+    dim_df = spark.read.format("delta").load(delta_path)
+    c201_rows = dim_df.filter("carrier_id = 'C201'").collect()
+    assert len(c201_rows) == 2
+    assert any(r["is_current"] is False and r["effective_to"] == "2026-11-05T00:00:00Z" for r in c201_rows)
+    assert any(r["is_current"] is True and r["effective_to"] is None and r["sla_tier"] == "TIER_1" for r in c201_rows)
 
     shipments_rows = [
-        ("SHP-1", "C201", 10.0, 24.0, "2026-11-05T00:00:00Z", "2026-11-05T12:00:00Z"),
-        ("SHP-2", "C202", 5.0, 6.0, "2026-11-05T00:00:00Z", "2026-11-05T12:00:00Z"),
+        ("SHP-1", "C201", Decimal("10.0000"), 24.0, "2026-11-05T00:00:00Z", "2026-11-05T12:00:00Z"),
+        ("SHP-2", "C202", Decimal("5.0000"), 6.0, "2026-11-05T00:00:00Z", "2026-11-05T12:00:00Z"),
+        ("SHP-3", "C999", Decimal("4.0000"), 12.0, "2026-11-05T00:00:00Z", "2026-11-05T06:00:00Z"),
     ]
     shipments_cols = [
         "shipment_id",
@@ -68,11 +71,45 @@ def test_carrier_scd2_and_fact_shipments(spark):
     ]
     shipments_df = spark.createDataFrame(shipments_rows, shipments_cols)
 
-    facts = {r["shipment_id"]: r for r in build_fact_shipments(shipments_df, current_dim).collect()}
-    assert facts["SHP-1"]["transit_hours"] == 12.0
+    facts = {r["shipment_id"]: r for r in build_fact_shipments(shipments_df, dim_df).collect()}
+    assert facts["SHP-1"]["is_matched_carrier"] is True
+    assert float(facts["SHP-1"]["transit_hours"]) == 12.0
     assert facts["SHP-1"]["is_on_time"] is True
-    assert facts["SHP-1"]["estimated_shipping_cost"] == 25.0
+    assert facts["SHP-1"]["estimated_shipping_cost"] == Decimal("25.0000")
 
-    assert facts["SHP-2"]["transit_hours"] == 12.0
+    assert facts["SHP-2"]["is_matched_carrier"] is True
     assert facts["SHP-2"]["is_on_time"] is False
-    assert facts["SHP-2"]["estimated_shipping_cost"] == 15.0
+    assert facts["SHP-2"]["estimated_shipping_cost"] == Decimal("15.0000")
+
+    assert facts["SHP-3"]["is_matched_carrier"] is False
+    assert facts["SHP-3"]["estimated_shipping_cost"] is None
+
+
+def test_watermark_persistence_and_late_arrival(spark, tmp_path):
+    ckpt_file = tmp_path / "watermarks" / "tracking_watermark.json"
+    assert load_watermark(ckpt_file) is None
+
+    rows = [
+        ("TRK-LATE-OK", 1, "SHP-1", "C201", "IN_TRANSIT", 10.0, "2026-11-01T11:55:00Z", "2026-11-01T12:02:00Z"),
+        ("TRK-TOO-OLD", 1, "SHP-1", "C201", "IN_TRANSIT", 10.0, "2026-11-01T11:30:00Z", "2026-11-01T12:02:00Z"),
+        ("TRK-NEW", 1, "SHP-1", "C201", "DELIVERED", 10.0, "2026-11-01T12:05:00Z", "2026-11-01T12:06:00Z"),
+    ]
+    cols = [
+        "event_id",
+        "event_version",
+        "shipment_id",
+        "carrier_id",
+        "status",
+        "weight_kg",
+        "event_ts",
+        "_ingested_at",
+    ]
+    df = spark.createDataFrame(rows, cols)
+
+    filtered = filter_by_watermark(df, "event_ts", "2026-11-01T12:00:00Z", late_arrival_seconds=600)
+    kept_ids = {r["event_id"] for r in filtered.collect()}
+    assert kept_ids == {"TRK-LATE-OK", "TRK-NEW"}
+
+    next_wm = compute_next_watermark(filtered, "event_ts", "2026-11-01T12:00:00Z")
+    save_watermark(ckpt_file, next_wm)
+    assert load_watermark(ckpt_file) == next_wm
