@@ -1,13 +1,15 @@
-﻿jobs:
-  - name: logistics-operations-lakehouse-etl
-    tasks:
-      - task_key: watermark_and_bronze_ingest
-        module: src.ingestion.watermark_ingest
-      - task_key: bronze_to_silver_dq_and_dedup
-        depends_on:
-          - task_key: watermark_and_bronze_ingest
-        module: src.transformations.bronze_to_silver
-      - task_key: silver_to_gold_scd2_and_facts
-        depends_on:
-          - task_key: bronze_to_silver_dq_and_dedup
-        module: src.transformations.silver_to_gold
+﻿resources:
+  jobs:
+    logistics_operations_lakehouse_etl:
+      name: logistics-operations-lakehouse-etl
+      tasks:
+        - task_key: bronze_to_silver_ingest_dq_dedup
+          python_wheel_task:
+            package_name: logistics_operations_lakehouse
+            entry_point: logistics_bronze_to_silver
+        - task_key: silver_to_gold_scd2_and_facts
+          depends_on:
+            - task_key: bronze_to_silver_ingest_dq_dedup
+          python_wheel_task:
+            package_name: logistics_operations_lakehouse
+            entry_point: logistics_silver_to_gold

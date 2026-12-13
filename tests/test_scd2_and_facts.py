@@ -57,6 +57,7 @@ def test_carrier_scd2_delta_merge_and_fact_shipments(spark, tmp_path):
     assert any(r["is_current"] is True and r["effective_to"] is None and r["sla_tier"] == "TIER_1" for r in c201_rows)
 
     shipments_rows = [
+        ("SHP-PRE", "C201", Decimal("10.0000"), 24.0, "2026-11-04T12:00:00Z", "2026-11-05T00:00:00Z"),
         ("SHP-1", "C201", Decimal("10.0000"), 24.0, "2026-11-05T00:00:00Z", "2026-11-05T12:00:00Z"),
         ("SHP-2", "C202", Decimal("5.0000"), 6.0, "2026-11-05T00:00:00Z", "2026-11-05T12:00:00Z"),
         ("SHP-3", "C999", Decimal("4.0000"), 12.0, "2026-11-05T00:00:00Z", "2026-11-05T06:00:00Z"),
@@ -72,7 +73,14 @@ def test_carrier_scd2_delta_merge_and_fact_shipments(spark, tmp_path):
     shipments_df = spark.createDataFrame(shipments_rows, shipments_cols)
 
     facts = {r["shipment_id"]: r for r in build_fact_shipments(shipments_df, dim_df).collect()}
+    assert facts["SHP-PRE"]["is_matched_carrier"] is True
+    assert facts["SHP-PRE"]["sla_tier"] == "TIER_2"
+    assert facts["SHP-PRE"]["base_rate_per_kg"] == Decimal("2.0000")
+    assert facts["SHP-PRE"]["estimated_shipping_cost"] == Decimal("20.0000")
+
     assert facts["SHP-1"]["is_matched_carrier"] is True
+    assert facts["SHP-1"]["sla_tier"] == "TIER_1"
+    assert facts["SHP-1"]["base_rate_per_kg"] == Decimal("2.5000")
     assert float(facts["SHP-1"]["transit_hours"]) == 12.0
     assert facts["SHP-1"]["is_on_time"] is True
     assert facts["SHP-1"]["estimated_shipping_cost"] == Decimal("25.0000")

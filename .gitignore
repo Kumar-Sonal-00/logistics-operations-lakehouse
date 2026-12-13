@@ -21,3 +21,6 @@ metastore_db/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local lakehouse output
+lakehouse/

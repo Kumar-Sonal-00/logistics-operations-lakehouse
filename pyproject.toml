@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "logistics-operations-lakehouse"
+version = "0.1.0"
+description = "Medallion PySpark and Delta Lake pipeline for logistics tracking events, watermarks, SCD2 carriers, and shipment analytics."
+requires-python = ">=3.10"
+dependencies = [
+    "pyspark",
+    "delta-spark",
+]
+
+[project.scripts]
+logistics_bronze_to_silver = "src.jobs.bronze_to_silver:main"
+logistics_silver_to_gold = "src.jobs.silver_to_gold:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
