@@ -1,8 +1,6 @@
 ﻿from src.ingestion.watermark_ingest import filter_by_watermark
-from src.transformations.bronze_to_silver import (
-    deduplicate_tracking_events,
-    split_valid_and_quarantined,
-)
+from src.transformations.bronze_to_silver import (deduplicate_tracking_events,
+                                                  split_valid_and_quarantined)
 
 
 def test_watermark_and_quarantine_and_dedup(spark):
@@ -60,3 +58,31 @@ def test_watermark_filters_older_events(spark):
     df = spark.createDataFrame(rows, cols)
     filtered = filter_by_watermark(df, "event_ts", "2026-11-01T10:00:00Z").collect()
     assert [r["event_id"] for r in filtered] == ["TRK-NEW"]
+
+
+def test_whitespace_ids_and_null_status_quarantined(spark):
+    rows = [
+        ("TRK-WS-SHP", 1, "   ", "C201", "IN_TRANSIT", 10.0, "2026-11-01T10:00:00Z", "2026-11-01T10:01:00Z"),
+        ("TRK-WS-CAR", 1, "SHP-200", "  ", "IN_TRANSIT", 10.0, "2026-11-01T10:02:00Z", "2026-11-01T10:03:00Z"),
+        ("TRK-NULL-ST", 1, "SHP-201", "C201", None, 10.0, "2026-11-01T10:04:00Z", "2026-11-01T10:05:00Z"),
+    ]
+    cols = [
+        "event_id",
+        "event_version",
+        "shipment_id",
+        "carrier_id",
+        "status",
+        "weight_kg",
+        "event_ts",
+        "_ingested_at",
+    ]
+    df = spark.createDataFrame(rows, cols)
+
+    valid_df, quarantined_df = split_valid_and_quarantined(df)
+    assert valid_df.count() == 0
+    reasons = {r["event_id"]: r["quarantine_reason"] for r in quarantined_df.collect()}
+    assert reasons == {
+        "TRK-WS-SHP": "MISSING_SHIPMENT_ID",
+        "TRK-WS-CAR": "MISSING_CARRIER_ID",
+        "TRK-NULL-ST": "INVALID_STATUS",
+    }

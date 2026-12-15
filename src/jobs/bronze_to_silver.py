@@ -2,31 +2,18 @@
 
 import argparse
 from pathlib import Path
-from delta import configure_spark_with_delta_pip
+
+from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
-from src.ingestion.watermark_ingest import (
-    compute_next_watermark,
-    filter_by_watermark,
-    load_watermark,
-    save_watermark,
-)
-from src.transformations.bronze_to_silver import (
-    deduplicate_tracking_events,
-    split_valid_and_quarantined,
-)
+
+from src.common.spark_session import get_spark_session
+from src.ingestion.watermark_ingest import (compute_next_watermark,
+                                            filter_by_watermark,
+                                            load_watermark, save_watermark)
+from src.transformations.bronze_to_silver import (deduplicate_tracking_events,
+                                                  split_valid_and_quarantined)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _get_spark(app_name: str = "LogisticsBronzeToSilver") -> SparkSession:
-    builder = (
-        SparkSession.builder.appName(app_name)
-        .master("local[1]")
-        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
-        .config("spark.ui.enabled", "false")
-    )
-    return configure_spark_with_delta_pip(builder).getOrCreate()
 
 
 def run_bronze_to_silver(
@@ -39,11 +26,12 @@ def run_bronze_to_silver(
     late_arrival_seconds: int = 600,
     spark: SparkSession | None = None,
 ) -> None:
+    lakehouse_dir = bronze_delta_path.parents[1]
     owns_session = spark is None
-    session = spark or _get_spark()
+    session = spark or get_spark_session(app_name="LogisticsBronzeToSilver", lakehouse_dir=lakehouse_dir)
     try:
         raw_df = session.read.json(str(input_path))
-        raw_df.write.format("delta").mode("overwrite").save(str(bronze_delta_path))
+        raw_df.write.format("delta").mode("append").save(str(bronze_delta_path))
 
         last_wm = load_watermark(checkpoint_path)
         filtered_df = filter_by_watermark(
@@ -56,8 +44,16 @@ def run_bronze_to_silver(
         valid_df, quarantine_df = split_valid_and_quarantined(filtered_df)
         silver_df = deduplicate_tracking_events(valid_df)
 
-        silver_df.write.format("delta").mode("overwrite").save(str(silver_delta_path))
-        quarantine_df.write.format("delta").mode("overwrite").save(str(quarantine_delta_path))
+        if not DeltaTable.isDeltaTable(session, str(silver_delta_path)):
+            silver_df.write.format("delta").mode("overwrite").save(str(silver_delta_path))
+        else:
+            silver_table = DeltaTable.forPath(session, str(silver_delta_path))
+            silver_table.alias("tgt").merge(
+                silver_df.alias("src"),
+                "tgt.event_id = src.event_id",
+            ).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
+
+        quarantine_df.write.format("delta").mode("append").save(str(quarantine_delta_path))
 
         next_wm = compute_next_watermark(silver_df, watermark_col=watermark_col, current_watermark_ts=last_wm)
         if next_wm:

@@ -2,30 +2,28 @@
 
 import argparse
 from pathlib import Path
-from delta import configure_spark_with_delta_pip
+
 from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
-from src.transformations.silver_to_gold import (
-    apply_carrier_scd2,
-    build_carrier_scd2_updates,
-    build_fact_shipments,
-)
+
+from src.common.spark_session import get_spark_session
+from src.transformations.silver_to_gold import (apply_carrier_scd2,
+                                                build_carrier_scd2_updates,
+                                                build_fact_shipments)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _get_spark(app_name: str = "LogisticsSilverToGold") -> SparkSession:
-    builder = (
-        SparkSession.builder.appName(app_name)
-        .master("local[1]")
-        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
-        .config("spark.ui.enabled", "false")
-    )
-    return configure_spark_with_delta_pip(builder).getOrCreate()
+REQUIRED_SHIPMENT_COLS = {
+    "shipment_id",
+    "carrier_id",
+    "weight_kg",
+    "promised_hours",
+    "dispatched_at",
+    "delivered_at",
+}
 
 
 def run_silver_to_gold(
+    silver_delta_path: Path,
     shipments_input_path: Path,
     carriers_snapshot_path: Path,
     dim_carrier_delta_path: Path,
@@ -33,8 +31,9 @@ def run_silver_to_gold(
     run_ts: str = "2026-11-01T00:00:00Z",
     spark: SparkSession | None = None,
 ) -> None:
+    lakehouse_dir = dim_carrier_delta_path.parents[1]
     owns_session = spark is None
-    session = spark or _get_spark()
+    session = spark or get_spark_session(app_name="LogisticsSilverToGold", lakehouse_dir=lakehouse_dir)
     try:
         snapshot_df = session.read.option("header", True).csv(str(carriers_snapshot_path))
 
@@ -46,9 +45,26 @@ def run_silver_to_gold(
             apply_carrier_scd2(dim_table, snapshot_df, run_ts)
 
         dim_df = session.read.format("delta").load(str(dim_carrier_delta_path))
-        shipments_df = session.read.json(str(shipments_input_path))
+
+        if DeltaTable.isDeltaTable(session, str(silver_delta_path)):
+            silver_df = session.read.format("delta").load(str(silver_delta_path))
+            if REQUIRED_SHIPMENT_COLS.issubset(set(silver_df.columns)):
+                shipments_df = silver_df
+            else:
+                shipments_df = session.read.json(str(shipments_input_path))
+        else:
+            shipments_df = session.read.json(str(shipments_input_path))
+
         fact_df = build_fact_shipments(shipments_df, dim_df)
-        fact_df.write.format("delta").mode("overwrite").save(str(fact_shipments_delta_path))
+
+        if not DeltaTable.isDeltaTable(session, str(fact_shipments_delta_path)):
+            fact_df.write.format("delta").mode("overwrite").save(str(fact_shipments_delta_path))
+        else:
+            fact_table = DeltaTable.forPath(session, str(fact_shipments_delta_path))
+            fact_table.alias("tgt").merge(
+                fact_df.alias("src"),
+                "tgt.shipment_id = src.shipment_id",
+            ).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
 
         dim_df.select(
             "carrier_id",
@@ -90,6 +106,7 @@ def main() -> None:
     args = parser.parse_args()
 
     run_silver_to_gold(
+        silver_delta_path=args.lakehouse_dir / "silver" / "tracking_events_clean",
         shipments_input_path=args.shipments_path,
         carriers_snapshot_path=args.carriers_path,
         dim_carrier_delta_path=args.lakehouse_dir / "gold" / "dim_carrier",
