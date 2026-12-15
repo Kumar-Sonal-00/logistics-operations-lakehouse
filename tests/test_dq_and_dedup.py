@@ -1,5 +1,6 @@
 ﻿from src.ingestion.watermark_ingest import filter_by_watermark
-from src.transformations.bronze_to_silver import (deduplicate_tracking_events,
+from src.transformations.bronze_to_silver import (build_silver_shipments,
+                                                  deduplicate_tracking_events,
                                                   split_valid_and_quarantined)
 
 
@@ -86,3 +87,33 @@ def test_whitespace_ids_and_null_status_quarantined(spark):
         "TRK-WS-CAR": "MISSING_CARRIER_ID",
         "TRK-NULL-ST": "INVALID_STATUS",
     }
+
+
+def test_build_silver_shipments_grain_and_lifecycle(spark):
+    events_rows = [
+        ("E1", 1, "SHP-500", "C201", "PICKED_UP", 12.0, "2026-11-01T06:00:00Z", "2026-11-01T06:01:00Z"),
+        ("E2", 1, "SHP-500", "C201", "DELIVERED", 12.5, "2026-11-01T18:00:00Z", "2026-11-01T18:02:00Z"),
+        ("E3", 1, "SHP-501", "C202", "IN_TRANSIT", 8.0, "2026-11-01T08:00:00Z", "2026-11-01T08:01:00Z"),
+    ]
+    cols = [
+        "event_id",
+        "event_version",
+        "shipment_id",
+        "carrier_id",
+        "status",
+        "weight_kg",
+        "event_ts",
+        "_ingested_at",
+    ]
+    events_df = spark.createDataFrame(events_rows, cols)
+
+    shipments = {
+        r["shipment_id"]: r
+        for r in build_silver_shipments(events_df, default_promised_hours=24.0).collect()
+    }
+    assert set(shipments.keys()) == {"SHP-500", "SHP-501"}
+    assert shipments["SHP-500"]["dispatched_at"] == "2026-11-01T06:00:00Z"
+    assert shipments["SHP-500"]["delivered_at"] == "2026-11-01T18:00:00Z"
+    assert float(shipments["SHP-500"]["weight_kg"]) == 12.5
+    assert shipments["SHP-501"]["dispatched_at"] == "2026-11-01T08:00:00Z"
+    assert shipments["SHP-501"]["delivered_at"] is None

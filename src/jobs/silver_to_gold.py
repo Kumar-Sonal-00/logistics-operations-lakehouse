@@ -12,19 +12,10 @@ from src.transformations.silver_to_gold import (apply_carrier_scd2,
                                                 build_fact_shipments)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REQUIRED_SHIPMENT_COLS = {
-    "shipment_id",
-    "carrier_id",
-    "weight_kg",
-    "promised_hours",
-    "dispatched_at",
-    "delivered_at",
-}
 
 
 def run_silver_to_gold(
-    silver_delta_path: Path,
-    shipments_input_path: Path,
+    silver_shipments_delta_path: Path,
     carriers_snapshot_path: Path,
     dim_carrier_delta_path: Path,
     fact_shipments_delta_path: Path,
@@ -45,16 +36,7 @@ def run_silver_to_gold(
             apply_carrier_scd2(dim_table, snapshot_df, run_ts)
 
         dim_df = session.read.format("delta").load(str(dim_carrier_delta_path))
-
-        if DeltaTable.isDeltaTable(session, str(silver_delta_path)):
-            silver_df = session.read.format("delta").load(str(silver_delta_path))
-            if REQUIRED_SHIPMENT_COLS.issubset(set(silver_df.columns)):
-                shipments_df = silver_df
-            else:
-                shipments_df = session.read.json(str(shipments_input_path))
-        else:
-            shipments_df = session.read.json(str(shipments_input_path))
-
+        shipments_df = session.read.format("delta").load(str(silver_shipments_delta_path))
         fact_df = build_fact_shipments(shipments_df, dim_df)
 
         if not DeltaTable.isDeltaTable(session, str(fact_shipments_delta_path)):
@@ -89,11 +71,6 @@ def main() -> None:
         default=REPO_ROOT / "lakehouse",
     )
     parser.add_argument(
-        "--shipments-path",
-        type=Path,
-        default=REPO_ROOT / "sample_data" / "shipments_batch_01.json",
-    )
-    parser.add_argument(
         "--carriers-path",
         type=Path,
         default=REPO_ROOT / "sample_data" / "carriers_snapshot.csv",
@@ -106,8 +83,7 @@ def main() -> None:
     args = parser.parse_args()
 
     run_silver_to_gold(
-        silver_delta_path=args.lakehouse_dir / "silver" / "tracking_events_clean",
-        shipments_input_path=args.shipments_path,
+        silver_shipments_delta_path=args.lakehouse_dir / "silver" / "shipments_clean",
         carriers_snapshot_path=args.carriers_path,
         dim_carrier_delta_path=args.lakehouse_dir / "gold" / "dim_carrier",
         fact_shipments_delta_path=args.lakehouse_dir / "gold" / "fact_shipments",
