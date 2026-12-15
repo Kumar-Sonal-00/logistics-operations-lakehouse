@@ -1,4 +1,5 @@
 ﻿from decimal import Decimal
+
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
